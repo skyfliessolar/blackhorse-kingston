@@ -260,6 +260,7 @@ tr.rowlink{cursor:pointer;} tr.rowlink:hover td{background:#FBF6EC;}
 .perm-chips label{font-size:13px;margin:2px 10px 2px 0;}
 .sc-grp{border:1px solid var(--line);padding:12px 14px 6px;margin:0 0 12px;border-radius:2px;}
 .sc-grp.off{opacity:.45;}
+.bk-may{background:var(--paper);border-left:3px solid var(--brass);padding:9px 12px 3px;margin:6px 0 8px;} .bk-may b{display:block;font-size:13px;margin-bottom:6px;}
 .sc-grp h4{margin:0 0 8px;font-family:'Fraunces',serif;font-size:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
 .sc-grp h4 .hint{font-family:inherit;font-weight:400;font-size:12.5px;}
 .sc-grp h4 .sp{flex:1;}
@@ -701,7 +702,7 @@ tr.rowlink{cursor:pointer;} tr.rowlink:hover td{background:#FBF6EC;}
           <div class="field"><label>&nbsp;</label><button class="btn" id="addShared" style="width:100%">Create shared login</button></div></div>
         <div class="field"><label>What can employees use?</label><div class="chips" id="sh-perms"></div></div>
         <div class="msg" id="shMsg"></div>
-        <p class="hint">Employees sign in with <b>Staff login</b> at the bottom of the website. Staff tools open right there on the website — they never see this admin portal. Staff tools cover: bookings, offers, menu prices, pub photos, site text, opening hours, discount codes, messages and hire enquiries. Press <b>Fine-tune…</b> next to a login to choose exactly which text, which days' hours, which menu sections and how many photos a day they can change. To change the shared password later, use "Change password" next to it in the list below.</p>
+        <p class="hint">Employees sign in with <b>Staff login</b> at the bottom of the website. Staff tools open right there on the website — they never see this admin portal. Staff tools cover: bookings, offers, menu prices, pub photos, site text, opening hours, discount codes, messages and hire enquiries. In the list below, <b>Bookings — what may they do?</b> decides who can add, edit or cancel bookings, and who can work on past dates. Press <b>Fine-tune…</b> next to a login to choose exactly which text, which days' hours, which menu sections and how many photos a day they can change. To change the shared password later, use "Change password" next to it in the list below.</p>
       </div>
       <div class="card">
         <h3>Add a personal staff login (optional)</h3>
@@ -1253,8 +1254,8 @@ $('bCsv').onclick=()=>{
   const l=listed().filter(b=>!b.demo).sort((a,b)=>((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')));
   if(!l.length) return flash('bMsg','No real bookings in this list to download. Demo bookings are never included.',true);
   const q=v=>{ let t=String(v??''); if(/^[=+\-@\t\r]/.test(t)) t="'"+t; return '"'+t.replace(/"/g,'""')+'"'; }, at=x=>tsMs(x)?new Date(tsMs(x)).toLocaleString('en-GB'):'';
-  const head=['Booking ref','Visit date','Time','Name','Phone','Email','Guests','Table','How they booked','Status','Cancel reason','Cancel note','Extras (£)','Notes','Entered on','Added after the visit','Last changed','Changed by'];
-  const csv='\ufeff'+[head,...l.map(b=>[b.id,b.date,b.time,b.name,b.phone,b.email,b.guests,b.tableName,srcName(b),ST[b.status]||b.status,b.status==='cancelled'?REASONS[b.cancelReason]||'':'',b.status==='cancelled'?b.cancelNote||'':'',Number(b.extrasTotal||0).toFixed(2),b.notes,at(b.createdAt),b.addedLate?'Yes':'No',at(b.updatedAt),b.updatedBy||''])].map(r=>r.map(q).join(',')).join('\r\n');
+  const head=['Booking ref','Visit date','Time','Name','Phone','Email','Guests','Table','How they booked','Status','Cancel reason','Cancel note','Extras (£)','Notes','Entered on','Entered by','Added after the visit','Last changed','Changed by'];
+  const csv='\ufeff'+[head,...l.map(b=>[b.id,b.date,b.time,b.name,b.phone,b.email,b.guests,b.tableName,srcName(b),ST[b.status]||b.status,b.status==='cancelled'?REASONS[b.cancelReason]||'':'',b.status==='cancelled'?b.cancelNote||'':'',Number(b.extrasTotal||0).toFixed(2),b.notes,at(b.createdAt),b.addedBy||(b.source==='website'?'Customer (website)':''),b.addedLate?'Yes':'No',at(b.updatedAt),b.updatedBy||''])].map(r=>r.map(q).join(',')).join('\r\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download=`bookings-${l[0].date}-to-${l[l.length-1].date}.csv`; a.click(); flash('bMsg',`${l.length} booking${l.length===1?'':'s'} downloaded.`);
 };
 
@@ -1277,7 +1278,7 @@ function openBooking(b, preset){
   $('bk-source').innerHTML = web ? `<option>${srcName(b)}</option>` : Object.entries(CHANNELS).map(([k,n])=>`<option value="${k}">${n}</option>`).join('');
   $('bk-source').disabled=web; if(!web) $('bk-source').value=b?.channel || (b?'phone':'walkin');
   $('bk-reason').value=b?.cancelReason||'customer'; $('bk-cnote').value=b?.cancelNote||''; showCx();
-  $('bk-when').textContent = !b ? '' : b.demo ? 'Demo booking — changes here are only for this visit to the page.' : [`${b.source==='website'?'Booked':'Entered'} ${fmtTs(b.createdAt)||'—'}`, b.addedLate?'added after the visit':'', b.updatedAt?`last changed ${fmtTs(b.updatedAt)}${b.updatedBy?' by '+b.updatedBy:''}`:''].filter(Boolean).join(' · ');
+  $('bk-when').textContent = !b ? '' : b.demo ? 'Demo booking — changes here are only for this visit to the page.' : [`${b.source==='website'?'Booked':'Entered'} ${fmtTs(b.createdAt)||'—'}${b.addedBy?' by '+b.addedBy:''}`, b.addedLate?'added after the visit':'', b.updatedAt?`last changed ${fmtTs(b.updatedAt)}${b.updatedBy?' by '+b.updatedBy:''}`:''].filter(Boolean).join(' · ');
   $('bk-name').value=b?b.name:''; $('bk-phone').value=b?b.phone:''; $('bk-email').value=b?b.email:''; $('bk-notes').value=b?b.notes:'';
   fillTables(b?b.tableId:(preset?.tableId));
   const chosen=new Set((b?.extras||[]).map(x=>x.id));
@@ -1360,7 +1361,7 @@ $('bkSave').onclick=async()=>{
     note=`Edited ${lineOf(old)}: ${ch.join('; ')||'no visible change'}`;
     batch.update(ref,{...data,...stamp()});
   } else { note=`${late?'Added after the visit':'New booking'}: ${lineOf(data)} · ${CHANNELS[data.channel]} · ${ST[status]}`;
-    batch.set(ref,{...data,source:'admin',addedLate:late,createdAt:serverTimestamp()}); }
+    batch.set(ref,{...data,source:'admin',addedLate:late,addedBy:byMe(),createdAt:serverTimestamp()}); }
   oldKeys.filter(k=>!newKeys.includes(k)).forEach(k=>batch.delete(doc(db,'tableLocks',k)));
   newKeys.filter(k=>!oldKeys.includes(k)).forEach(k=>putLock(batch,k,ref.id));
   $('bkSave').disabled=true;
@@ -1673,7 +1674,7 @@ const permBoxes=(cur,attr)=>PERMS.map(([k,n])=>`<label><input type="checkbox" ${
 $('st-perms').innerHTML=permBoxes(LEGACY,'data-np'); $('st-perms').classList.add('perm-chips');
 function renderStaff(){
   $('stBody').innerHTML=`<tr><td><b>${esc(auth.currentUser?.email||'')}</b><br><span class="hint">You · main admin (only you can see this)</span></td><td>Everything</td><td></td></tr>`+staff.map(s=>{ const p=s.perms||LEGACY;
-    return `<tr data-sid="${esc(s.id)}"><td><b>${esc(s.name||'')}</b><br><span class="hint">${s.shared?'Username: <b>'+esc(s.id.split('@')[0])+'</b> · everyone uses this':esc(s.id)}</span></td><td class="chips perm-chips">${permBoxes(p,'data-sp')}<div class="sc-sum">${esc(scopeSummary(s))}</div></td>
+    return `<tr data-sid="${esc(s.id)}"><td><b>${esc(s.name||'')}</b><br><span class="hint">${s.shared?'Username: <b>'+esc(s.id.split('@')[0])+'</b> · everyone uses this':esc(s.id)}</span></td><td class="chips perm-chips">${permBoxes(p,'data-sp')}${p.bookings?`<div class="bk-may"><b>Bookings — what may they do?</b>${Object.entries(BOOK_ACTS).map(([k,n])=>`<label><input type="checkbox" data-sb="${k}" ${bookActs(s)[k]?'checked':''}> ${esc(n)}</label>`).join('')}</div>`:''}<div class="sc-sum">${esc(scopeSummary(s))}</div></td>
       <td><button class="btn small" data-sscope="${esc(s.id)}" style="margin-bottom:6px">Fine-tune…</button><br>${s.shared?`<button class="btn small ghost" data-spw="${esc(s.id)}" style="margin-bottom:6px">Change password</button><br>`:''}<button class="btn small danger" data-sdel="${esc(s.id)}">Remove</button></td></tr>`; }).join('');
 }
 
@@ -1707,7 +1708,9 @@ async function changeSharedPassword(em){
 const CF_NAMES={tagline:'Hero tagline',welcome:'Welcome paragraph',food:'Drunken Wok paragraph',drinks:'Drinks paragraph',terrace:'Terrace paragraph',capacity:'Guest capacity',hire:'Private hire paragraph',cin1t:'Story 1 headline',cin1d:'Story 1 words',cin2t:'Story 2 headline (Drunken Wok)',cin2d:'Story 2 words',cin3t:'Story 3 headline (Match night)',cin3d:'Story 3 words',cin4t:'Story 4 headline (Your table)',cin4d:'Story 4 words'};
 const SC_DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 const OFFER_ACTS={add:'Add new offers',edit:'Edit wording',toggle:'Switch offers on/off',del:'Delete offers'};
-const BOOK_ACTS={confirm:'Confirm bookings',cancel:'Cancel bookings'};
+const BOOK_ACTS={add:'Add bookings',edit:'Edit bookings',cancel:'Cancel bookings',confirm:'Confirm / mark came',past:'Past dates too'};
+/* confirm and cancel are on unless switched off; the stronger ones are off until the main admin switches them on */
+const bookActs=s=>{ const b=(s.scope||{}).bookings||{}; return {add:b.add===true,edit:b.edit===true,cancel:b.cancel!==false,confirm:b.confirm!==false,past:b.past===true}; };
 function scopeSummary(s){
   const sc=s.scope||{}, p=s.perms||LEGACY, out=[];
   if(p.content) out.push('Text: '+(sc.content? (sc.content.length? sc.content.map(k=>CF_NAMES[k]||k).join(', ') : 'none') : 'all'));
@@ -1715,7 +1718,7 @@ function scopeSummary(s){
   if(p.menu) out.push('Menu: '+(sc.menu? (sc.menu.length? sc.menu.length+' section'+(sc.menu.length>1?'s':'') : 'none') : 'all sections'));
   if(p.pubphotos) out.push('Photos: '+(sc.photos? 'up to '+sc.photos+'/day' : 'no limit')+(sc.photoDel===false?', can’t remove':''));
   if(p.offers && sc.offers) out.push('Offers: '+(Object.keys(OFFER_ACTS).filter(k=>sc.offers[k]!==false).map(k=>OFFER_ACTS[k].split(' ')[0].toLowerCase()).join('/')||'view only'));
-  if(p.bookings && sc.bookings) out.push('Bookings: '+(Object.keys(BOOK_ACTS).filter(k=>sc.bookings[k]!==false).map(k=>BOOK_ACTS[k].split(' ')[0].toLowerCase()).join('/')||'view only'));
+  if(p.bookings){ const a=bookActs(s); out.push('Bookings: '+(Object.keys(a).filter(k=>a[k]).map(k=>k==='past'?'past dates':k).join(', ')||'view only')); }
   return out.join(' · ');
 }
 let scId=null, scMenu=null;
@@ -1738,7 +1741,7 @@ async function openScope(id){
       <label><input type="checkbox" id="scPhotoDel" ${sc.photoDel===false?'':'checked'}> Can remove photos</label></div>
       <p class="hint" style="margin:6px 0 0">With the shared login, the daily limit is shared by everyone using it.</p></div>
     <div class="sc-grp ${p.offers?'':'off'}">${head('offers','Offers & discounts')}<div class="chips">${Object.entries(OFFER_ACTS).map(([k,n])=>box('offers',k,n,!sc.offers||sc.offers[k]!==false)).join('')}</div></div>
-    <div class="sc-grp ${p.bookings?'':'off'}">${head('bookings','Bookings')}<div class="chips">${Object.entries(BOOK_ACTS).map(([k,n])=>box('bookings',k,n,!sc.bookings||sc.bookings[k]!==false)).join('')}</div></div>`;
+    <div class="sc-grp ${p.bookings?'':'off'}">${head('bookings','Bookings','“Past dates too” lets them fill in, edit or cancel earlier bookings, using whichever of the other boxes are ticked.')}<div class="chips">${Object.entries(BOOK_ACTS).map(([k,n])=>box('bookings',k,n,bookActs(s)[k])).join('')}</div></div>`;
   $('scMsg').textContent=''; $('scModal').hidden=false;
 }
 $('scClose').onclick=()=>{ $('scModal').hidden=true; };
@@ -1754,7 +1757,8 @@ function readScope(){
   ['content','hours','menu'].forEach(g=>{ if(!all(g)) sc[g]=picked(g); });
   const n=Number($('scPhotos').value)||0; if(n) sc.photos=n;
   if(!$('scPhotoDel').checked) sc.photoDel=false;
-  ['offers','bookings'].forEach(g=>{ if(!all(g)) sc[g]=Object.fromEntries(list(g).map(i=>[i.value,i.checked])); });
+  if(!all('offers')) sc.offers=Object.fromEntries(list('offers').map(i=>[i.value,i.checked]));
+  sc.bookings=Object.fromEntries(list('bookings').map(i=>[i.value,i.checked]));   // always written out, because add / edit / past are off when missing
   return sc;
 }
 $('scSave').onclick=async()=>{
@@ -1788,6 +1792,9 @@ $('addStaff').onclick=async()=>{
     m ? flash('stMsg',m,true) : fail('stMsg',err);
   }finally{ $('addStaff').disabled=false; }
 };
+$('stBody').addEventListener('change',async e=>{ const k=e.target.dataset.sb, tr=e.target.closest('tr[data-sid]'); if(!k||!tr) return;
+  const s=staff.find(x=>x.id===tr.dataset.sid), sc={...(s.scope||{}),bookings:{...bookActs(s),[k]:e.target.checked}}; s.scope=sc;   // kept at once, so quick ticks don't undo each other
+  try{ await updateDoc(doc(db,'staff',s.id),{scope:sc}); flash('stMsg',`Updated ${s.name||s.id} — they need to refresh the page to see it.`); }catch(err){ fail('stMsg',err); } });
 $('stBody').addEventListener('change',async e=>{ const k=e.target.dataset.sp, tr=e.target.closest('tr[data-sid]'); if(!k||!tr) return;
   const s=staff.find(x=>x.id===tr.dataset.sid); const p={...(s.perms||LEGACY),[k]:e.target.checked};
   try{ await setDoc(doc(db,'staff',s.id),{perms:p},{merge:true}); flash('stMsg',`Updated ${s.name||s.id} — takes effect next time they open admin.`); }catch(err){ fail('stMsg',err); } });

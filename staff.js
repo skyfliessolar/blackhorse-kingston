@@ -176,13 +176,13 @@ onAuthStateChanged(auth, async user=>{
 
 /* ---------------- live data ---------------- */
 function startData(){
-  if(can('bookings')) unsubs.push(onSnapshot(query(collection(db,'bookings'), where('date','>=', todayISO())), s=>{ bookings=s.docs.map(d=>({id:d.id,...d.data()})); refresh(); }, e=>console.warn(e)));
+  if(can('bookings')) startBookings();
   if(can('offers')) unsubs.push(onSnapshot(collection(db,'offers'), s=>{ offers=s.docs.map(d=>({id:d.id,...d.data()})); refresh(); }));
   if(can('pubphotos')||can('photos')) unsubs.push(onSnapshot(collection(db,'gallery'), s=>{ gallery=s.docs.map(d=>({id:d.id,...d.data()})); refresh(); pubTools(); }));
   if(can('hire')) unsubs.push(onSnapshot(collection(db,'hireEnquiries'), s=>{ hires=s.docs.map(d=>({id:d.id,...d.data()})); refresh(); }, e=>console.warn(e)));
   if(can('messages')) unsubs.push(onSnapshot(collection(db,'messages'), s=>{ messages=s.docs.map(d=>({id:d.id,...d.data()})); refresh(); }, e=>console.warn(e)));
 }
-const needsTable = b => b.tableId==='request' && (b.status||'pending')==='pending';
+const needsTable = b => b.tableId==='request' && (b.status||'pending')==='pending' && (b.date||'')>=todayISO();
 const ST={pending:'Pending',confirmed:'Confirmed',attended:'Came',noshow:"Didn't come",cancelled:'Cancelled'};
 const offBook = s => s==='cancelled' || s==='noshow';   // these do not hold a table
 function badgeCount(){ return bookings.filter(b=>needsTable(b) || (b.seen===false && !offBook(b.status))).length + hires.filter(h=>h.status==='new').length + messages.filter(m=>m.seen===false).length; }
@@ -200,31 +200,163 @@ function render(){
   ({bookings:rBookings, offers:rOffers, menu:rMenu, photos:rPhotos, text:rText, hours:rHours, codes:rCodes, inbox:rInbox})[tab]?.(body);
 }
 
-/* ---- bookings ---- */
-let bDate='';
+/* ---- bookings ----
+   What a login may do is chosen by the main admin: confirm and cancel are on unless switched off;
+   add, edit and past dates are off unless switched on. */
+let bDate='', bkFrom='', bkStop=null, bset={tables:[],duration:120,closures:[]}, bhours=null;
+const mayBook = a => isOwner || (a==='confirm'||a==='cancel' ? mayDo('bookings',a) : scope.bookings?.[a]===true);
+function watchBookings(from){ bkFrom=from; if(bkStop) bkStop();
+  bkStop=onSnapshot(query(collection(db,'bookings'), where('date','>=', from)), s=>{ bookings=s.docs.map(d=>({id:d.id,...d.data()})); refresh(); if(!$('sfBk').hidden) bkTables($('sbTable').value); }, e=>console.warn(e)); }
+async function startBookings(){
+  watchBookings(todayISO()); unsubs.push(()=>{ if(bkStop) bkStop(); bkStop=null; });
+  try{ const [a,h]=await Promise.all([getDoc(doc(db,'site','booking')),getDoc(doc(db,'site','hours'))]); bset={tables:Array.from({length:10},(_,i)=>({id:'T'+(i+1),name:'Table '+(i+1),seats:4})),duration:120,closures:[],...(a.exists()?a.data():{})}; if(h.exists()) bhours=h.data(); refresh(); }catch(e){ console.warn(e); } }
+const toMin=t=>{ const [h,m]=String(t||'00:00').split(':').map(Number); return h*60+m; };
+const fromMin=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const isOver=(date,time,dur)=>{ const t=todayISO(); if(date!==t) return date<t; const n=new Date(); return toMin(time)+(Number(dur)||120) <= n.getHours()*60+n.getMinutes(); };
+function blocksFor(date,time,dur){ const h={...DEF_HOURS,...(bhours||{})}[DAYS[(new Date(date+'T00:00').getDay()+6)%7]]||{}; let o=toMin(h.open||'12:00'), c=h.closed?1440:toMin(h.close||'23:00'); if(c<=o) c+=1440;
+  const t=toMin(time), st=Math.floor(t/30)*30, end=Math.min(t+(Number(dur)||120), Math.max(c,t+30), 1440), out=[]; for(let b=st; b<Math.max(end,st+30); b+=30) out.push(fromMin(b)); return out; }
+const seatedAt=id=>String(id||'').split('+').filter(x=>x&&x!=='request'&&x!=='none');
+const lockKeysFor=(date,time,dur,tid)=> isOver(date,time,dur) ? [] : seatedAt(tid).flatMap(id=>blocksFor(date,time,dur).map(x=>`${date}_${x}_${id}`));
+const heldKeys=b=> offBook(b.status) || !Array.isArray(b.locks) ? [] : b.locks;   // table holds this booking really owns
+const putLock=(w,k,id)=>{ const [d,t,tid]=k.split('_'); w.set(doc(db,'tableLocks',k),{date:d,time:t,tableId:tid,bookingId:id}); };
+const freeLock=(w,k)=>w.delete(doc(db,'tableLocks',k));
+const REASONS={customer:'Customer cancelled',kitchen:'Kitchen problem',pub:'Pub closed',event:'Private event',duplicate:'Booked twice',other:'Other'};
+const CHANNELS={walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
+const byMe=()=> isOwner ? 'Main admin' : (isShared&&staffName ? `${staffName} (shared login)` : (me?.email||'').toLowerCase());
+const stamp=()=>({updatedAt:serverTimestamp(), updatedBy:byMe().slice(0,150)});
+const lineOf=b=>`${String(b.name||'booking').slice(0,40)} · ${fmtD(b.date)} ${b.time||''} · ${b.guests||'?'} guests`;
+const srcName=b=> b.source==='website' ? 'Website' : (CHANNELS[b.channel]||'Phone / walk-in');
+const mayTouch=b=> (b.date||'')>=todayISO() || mayBook('past');
+const mayStatus=s=> s==='pending' || (offBook(s) ? mayBook('cancel') : mayBook('confirm'));
+const shiftDay=(iso,n)=>{ const d=new Date(iso+'T12:00'); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); };
+function goDay(d){ const t=todayISO(); if(!/^\d{4}-\d{2}-\d{2}$/.test(d||'')) d=t; if(d<t && !mayBook('past')) d=t; bDate=d; if(d<bkFrom) watchBookings(shiftDay(d,-30)); render(); }
+
+document.body.insertAdjacentHTML('beforeend', `
+<div class="sf-modal" id="sfBk" hidden><form class="sf-card" id="sbForm" role="dialog" aria-modal="true" aria-labelledby="sbTitle" style="max-width:560px;max-height:92vh;overflow:auto" novalidate>
+  <button type="button" class="sf-x" data-sbx aria-label="Close">&times;</button><h3 id="sbTitle">Booking</h3><p id="sbNote" hidden></p>
+  <div class="sb-grid">
+    <label><span class="sf-lbl">Date</span><input class="sf-in" type="date" id="sbDate"></label>
+    <label><span class="sf-lbl">Time</span><select class="sf-in" id="sbTime"></select></label>
+    <label><span class="sf-lbl">Guests</span><input class="sf-in" type="number" min="1" inputmode="numeric" id="sbGuests"></label>
+    <label><span class="sf-lbl">Length</span><select class="sf-in" id="sbDur"></select></label>
+    <label><span class="sf-lbl">Table</span><select class="sf-in" id="sbTable"></select></label>
+    <label><span class="sf-lbl">Status</span><select class="sf-in" id="sbStatus"></select></label>
+    <label id="sbWhyBox" hidden><span class="sf-lbl">Why cancelled</span><select class="sf-in" id="sbWhy"></select></label>
+    <label><span class="sf-lbl">How they booked</span><select class="sf-in" id="sbSrc"></select></label>
+    <label><span class="sf-lbl">Name</span><input class="sf-in" id="sbName" maxlength="100" autocomplete="off"></label>
+    <label><span class="sf-lbl">Phone</span><input class="sf-in" type="tel" id="sbPhone" maxlength="30" autocomplete="off"></label>
+    <label><span class="sf-lbl">Email</span><input class="sf-in" type="email" id="sbEmail" maxlength="150" autocomplete="off"></label>
+  </div>
+  <label><span class="sf-lbl">Notes</span><textarea class="sf-ta" id="sbNotes" maxlength="1000"></textarea></label>
+  <div class="sf-err" id="sbErr" role="alert"></div>
+  <div style="display:flex;gap:10px"><button class="sf-btn" id="sbSave" style="flex:1">Save booking</button><button type="button" class="sf-btn ghost" data-sbx>Close</button></div></form></div>
+<div class="sf-modal" id="sfCx" hidden><form class="sf-card" id="scForm" role="dialog" aria-modal="true" aria-labelledby="scxTitle">
+  <h3 id="scxTitle">Cancel booking</h3><p id="scxWho"></p>
+  <label><span class="sf-lbl">What happened?</span><select class="sf-in" id="scxWhy"></select></label>
+  <label><span class="sf-lbl">Note (optional)</span><input class="sf-in" id="scxNote" maxlength="200" autocomplete="off"></label>
+  <div class="sf-err" id="scxErr" role="alert"></div>
+  <div style="display:flex;gap:10px"><button class="sf-btn" id="scxGo" style="flex:1">Cancel booking</button><button type="button" class="sf-btn ghost" id="scxNo">Keep it</button></div></form></div>
+<style>.sb-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;} .sb-grid label{min-width:0;} .sf-card select.sf-in{background:#0C0B09;} .sf-card input[type=date]{color-scheme:dark;} .sf-acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;} .sf-acts .sf-btn{min-height:42px;}
+.sf-day{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;} .sf-day input{flex:1;min-width:140px;color-scheme:dark;} .sf-day .sf-btn{min-width:44px;min-height:42px;}</style>`);
+
 function rBookings(body){
-  bDate = bDate || todayISO();
+  const t=todayISO(); bDate = bDate || t; const past=mayBook('past');
   const urgent=bookings.filter(needsTable).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
   const day=bookings.filter(b=>b.date===bDate).sort((a,b)=>(a.time||'').localeCompare(b.time||''));
-  const row=(b,u)=>`<div class="sf-row ${u?'urgent':''}"><div class="top"><b>${esc(b.time)} · ${esc(b.name)}</b><span>${esc(b.guests)} guests</span>
-      <select class="sf-sel" data-bs="${esc(b.id)}" style="margin-left:auto">${Object.keys(ST).filter(s=>b.status===s || !['attended','noshow'].includes(s) || b.date===todayISO()).map(s=>`<option value="${s}" ${b.status===s?'selected':''} ${b.status!==s && ((['confirmed','attended'].includes(s)&&!mayDo('bookings','confirm'))||(offBook(s)&&!mayDo('bookings','cancel')))?'disabled':''}>${ST[s]}</option>`).join('')}</select></div>
-    <div class="sub">${u?'⚠️ Needs a table · '+esc(fmtD(b.date))+' · ':''}${esc(b.tableName||'')} · <a href="tel:${esc(b.phone)}">${esc(b.phone)}</a>${b.notes?' · “'+esc(b.notes)+'”':''}${b.seen===false?' · <b style="color:#F0C36D">NEW</b>':''}</div></div>`;
+  const live=day.filter(b=>!offBook(b.status)), shut=(bset.closures||[]).find(c=>bDate>=c.from&&bDate<=c.to);
+  const row=(b,u)=>{ const over=isOver(b.date,b.time,b.duration), off=offBook(b.status), id=esc(b.id), why=b.status==='cancelled'?[REASONS[b.cancelReason],b.cancelNote].filter(Boolean).join(' — '):'';
+    return `<div class="sf-row ${u?'urgent':''}" ${off?'style="opacity:.7"':''}><div class="top"><b>${esc(b.time)} · ${esc(b.name)}</b><span>${esc(b.guests)} guests</span>
+      <select class="sf-sel" data-bs="${id}" aria-label="Status for ${esc(b.name)}" style="margin-left:auto">${Object.keys(ST).filter(s=>b.status===s || !['attended','noshow'].includes(s) || b.date<=t).map(s=>`<option value="${s}" ${b.status===s?'selected':''} ${b.status!==s && !mayStatus(s)?'disabled':''}>${ST[s]}</option>`).join('')}</select></div>
+    <div class="sub">${u?'⚠️ Needs a table · '+esc(fmtD(b.date))+' · ':''}${[esc(b.tableName||''), b.phone?`<a href="tel:${esc(b.phone)}">${esc(b.phone)}</a>`:'', esc(srcName(b))+(b.addedLate?' · added later':''), b.notes?'“'+esc(b.notes)+'”':'', esc(why)].filter(Boolean).join(' · ')}${b.seen===false?' · <b style="color:#F0C36D">NEW</b>':''}</div>
+    <div class="sf-acts">${over&&!off&&b.status!=='attended'&&mayBook('confirm')?`<button class="sf-btn" data-ba="attended" data-id="${id}">Came</button>`:''}${over&&!off&&b.status!=='attended'&&mayBook('cancel')?`<button class="sf-btn ghost" data-ba="noshow" data-id="${id}">Didn't come</button>`:''}${mayBook('edit')?`<button class="sf-btn ghost" data-ba="edit" data-id="${id}">Edit</button>`:''}${!off&&mayBook('cancel')?`<button class="sf-btn danger" data-ba="cancel" data-id="${id}">Cancel</button>`:''}</div></div>`; };
   body.innerHTML=`
     ${urgent.length?`<h3>⚠️ Need a table (${urgent.length})</h3><p class="sub" style="margin:-6px 0 10px;color:rgba(241,232,214,.7)">Booked at a busy time or a big group — arrange the seating, call the customer, then set to Confirmed.</p>${urgent.map(b=>row(b,true)).join('')}`:''}
-    <div class="sf-tools"><h3 style="margin:0;flex:1">Bookings</h3><input type="date" class="sf-sel" id="sfDate" value="${bDate}"><button class="sf-btn ghost" id="sfToday">Today</button></div>
+    <div class="sf-tools"><h3 style="margin:0;flex:1">Bookings</h3>${mayBook('add')?'<button class="sf-btn" id="sfAddBk">+ Add booking</button>':''}</div>
+    <div class="sf-day"><button class="sf-btn ghost" id="sfPrev" aria-label="Day before" ${bDate<=t&&!past?'disabled':''}>◀</button><input type="date" class="sf-sel" id="sfDate" aria-label="Date" value="${bDate}" ${past?'':`min="${t}"`}><button class="sf-btn ghost" id="sfNext" aria-label="Day after">▶</button><button class="sf-btn ghost" id="sfToday">Today</button></div>
+    ${shut?`<p class="sf-note" style="color:#F0A496">Online booking is stopped for this day: ${esc(REASONS[shut.reason]||'Closed')}.</p>`:''}
+    <p class="sf-note" style="margin-top:0">${esc(fmtD(bDate))} · ${live.length} booking${live.length===1?'':'s'} · ${live.reduce((a,b)=>a+(Number(b.guests)||0),0)} guests</p>
     ${day.length?day.map(b=>row(b,needsTable(b))).join(''):'<p style="color:rgba(241,232,214,.6)">No bookings on this day.</p>'}`;
-  $('sfDate').onchange=e=>{ bDate=e.target.value||todayISO(); render(); }; $('sfToday').onclick=()=>{ bDate=todayISO(); render(); };
+  $('sfDate').onchange=e=>goDay(e.target.value); $('sfToday').onclick=()=>goDay(t); $('sfPrev').onclick=()=>goDay(shiftDay(bDate,-1)); $('sfNext').onclick=()=>goDay(shiftDay(bDate,1));
+  if($('sfAddBk')) $('sfAddBk').onclick=()=>openBk(null);
   const unseen=day.filter(b=>b.seen===false); if(unseen.length){ const w=writeBatch(db); unseen.forEach(b=>w.update(doc(db,'bookings',b.id),{seen:true})); w.commit().catch(()=>{}); }
 }
-const keysOf=b=> (b.locks&&b.locks.length) ? b.locks : [];
-$('sfBody').addEventListener('change', async e=>{
-  const id=e.target.dataset.bs; if(!id) return; const b=bookings.find(x=>x.id===id), s=e.target.value; if(!b) return;
-  const w=writeBatch(db); w.update(doc(db,'bookings',b.id),{status:s, seen:true});
-  if(offBook(s) && !offBook(b.status)) keysOf(b).forEach(k=>w.delete(doc(db,'tableLocks',k)));
-  if(offBook(b.status) && !offBook(s)) keysOf(b).forEach(k=>{ const [d,t,tid]=k.split('_'); w.set(doc(db,'tableLocks',k),{date:d,time:t,tableId:tid,bookingId:b.id}); });
-  try{ await w.commit(); say(offBook(s)?ST[s]+' — the table is free again.':'Updated.'); logAct('Bookings', `${b.name} · ${b.date} ${b.time} · ${b.guests} guests → ${ST[s]||s}`); }
-  catch(err){ fail(err.code==='permission-denied' && !offBook(s) ? {code:'x'} : err); if(err.code==='permission-denied'&&!offBook(s)) say('That table has been booked by someone else since.',true); render(); }
-});
+const bkDenied='Not saved. That table may have just been taken, or your login is not allowed to do this.';
+async function setStatus(b,s,reason='',note=''){
+  const w=writeBatch(db), d={status:s,seen:true,cancelReason:s==='cancelled'?reason:'',cancelNote:s==='cancelled'?note:'',...stamp()};
+  if(offBook(s)) heldKeys(b).forEach(k=>freeLock(w,k));
+  else if(offBook(b.status)){ d.locks=lockKeysFor(b.date,b.time,b.duration,b.tableId); d.locks.forEach(k=>putLock(w,k,b.id)); }
+  w.update(doc(db,'bookings',b.id),d); await w.commit();
+  logAct('Bookings', `${lineOf(b)}: ${ST[b.status]||b.status} → ${ST[s]}${s==='cancelled'?' ('+(REASONS[reason]||'')+(note?' — '+note:'')+')':''}`);
+}
+async function changeStatus(b,s){
+  if(!mayTouch(b)||!mayStatus(s)){ render(); return say("You don't have access to do that.",true); }
+  if(s==='cancelled'){ render(); return askCancel(b); }
+  try{ await setStatus(b,s); say(`${b.name}: ${ST[s]}.`); }
+  catch(err){ console.error(err); render(); say(err.code==='permission-denied' ? bkDenied : 'Something went wrong — please try again.', true); } }
+$('sfBody').addEventListener('change', e=>{ const b=e.target.dataset.bs && bookings.find(x=>x.id===e.target.dataset.bs); if(b) changeStatus(b,e.target.value); });
+$('sfBody').addEventListener('click', e=>{ const a=e.target.dataset.ba; if(!a) return; const b=bookings.find(x=>x.id===e.target.dataset.id); if(!b) return; a==='edit' ? openBk(b) : changeStatus(b, a==='cancel'?'cancelled':a); });
+
+/* cancel, with a reason */
+const whyOpts=Object.entries(REASONS).map(([k,v])=>`<option value="${k}">${v}</option>`).join(''); $('sbWhy').innerHTML=whyOpts; $('scxWhy').innerHTML=whyOpts;
+let cxB=null; function askCancel(b){ cxB=b; $('scxWho').textContent=lineOf(b); $('scxWhy').value='customer'; $('scxNote').value=''; $('scxErr').textContent=''; $('sfCx').hidden=false; $('scxWhy').focus(); }
+$('scxNo').onclick=()=>{ $('sfCx').hidden=true; };
+$('scForm').onsubmit=async e=>{ e.preventDefault(); const b=cxB; $('scxGo').disabled=true;
+  try{ await setStatus(b,'cancelled',$('scxWhy').value,$('scxNote').value.trim()); $('sfCx').hidden=true; say('Cancelled.'+(isOver(b.date,b.time,b.duration)?'':` Please let ${b.name} know${b.phone?' on '+b.phone:''}.`)); }
+  catch(err){ console.error(err); $('scxErr').textContent= err.code==='permission-denied' ? "Your login isn't allowed to cancel this booking." : 'Something went wrong — please try again.'; }
+  finally{ $('scxGo').disabled=false; } };
+
+/* add / edit */
+let bkEd=null, bkTouched={};
+$('sbTime').innerHTML=Array.from({length:96},(_,i)=>`<option>${fromMin(i*15)}</option>`).join('');
+function bkStatuses(){ const cur=$('sbStatus').value||bkEd?.status, d=$('sbDate').value, over=isOver(d,$('sbTime').value,$('sbDur').value);
+  const l=Object.keys(ST).filter(s=> s===bkEd?.status || (['attended','noshow'].includes(s)&&d>todayISO() ? false : mayStatus(s) || (!bkEd&&s==='attended')));
+  $('sbStatus').innerHTML=l.map(s=>`<option value="${s}">${ST[s]}</option>`).join('');
+  const want = bkEd||bkTouched.status ? cur : over ? 'attended' : l.includes('confirmed') ? 'confirmed' : 'pending'; $('sbStatus').value=l.includes(want)?want:l[0]; $('sbWhyBox').hidden=$('sbStatus').value!=='cancelled'; }
+function pickTables(free,g){ const one=free.filter(t=>t.seats>=g).sort((a,b)=>a.seats-b.seats)[0]; if(one) return [one]; const byArea={}; free.forEach(t=>(byArea[t.area||'']||=[]).push(t));
+  for(const l of [...Object.values(byArea),free]){ const s=[...l].sort((a,b)=>b.seats-a.seats), p=[]; let n=0; for(const t of s){ if(n>=g) break; p.push(t); n+=Number(t.seats)||0; } if(n>=g) return p; } return null; }
+const joinOf=ids=>{ const l=ids.map(id=>bset.tables.find(t=>t.id===id)||{id,name:id,seats:0}); return {id:ids.join('+'),name:l.map(t=>t.name).join(' + '),area:[...new Set(l.map(t=>t.area||''))].filter(Boolean).join(' & '),seats:l.reduce((a,t)=>a+(Number(t.seats)||0),0)}; };
+function bkTables(sel){
+  const d=$('sbDate').value, tm=$('sbTime').value, du=$('sbDur').value, g=Number($('sbGuests').value)||1; let l;
+  if(isOver(d,tm,du)){ l=[{id:'none',name:'No table recorded'},...bset.tables]; if(sel&&!l.some(t=>t.id===sel)) l.push(sel==='request'?{id:sel,name:'No table given'}:joinOf(seatedAt(sel))); sel=sel||'none'; }
+  else{ if(sel==='none') sel=null; const busy=new Set(); bookings.forEach(b=>{ if(b.date===d&&b.id!==bkEd?.id) heldKeys(b).forEach(k=>busy.add(k)); });
+    const bl=blocksFor(d,tm,du), free=bset.tables.filter(t=>bl.every(x=>!busy.has(`${d}_${x}_${t.id}`))), ok=new Set(free.map(t=>t.id)); l=free.slice().sort((a,b)=>a.seats-b.seats);
+    if(sel==='request') l.unshift({id:'request',name:'No table yet'}); else if(sel&&sel.includes('+')&&seatedAt(sel).every(i=>ok.has(i))) l.unshift(joinOf(seatedAt(sel)));
+    if(!free.some(t=>t.seats>=g)){ const p=pickTables(free,g); if(p&&p.length>1&&!l.some(t=>t.id===p.map(x=>x.id).join('+'))) l.unshift(joinOf(p.map(t=>t.id))); }
+    if(!sel||!l.some(t=>t.id===sel)) sel=(l.find(t=>t.seats>=g)||l[0]||{}).id; }
+  $('sbTable').innerHTML=l.length?l.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}${t.area?' · '+esc(t.area):''}${t.seats?` (${t.seats} seats)`:''}</option>`).join(''):'<option value="">No free tables</option>'; if(sel) $('sbTable').value=sel; }
+function openBk(b){
+  if(b ? !(mayBook('edit')&&mayTouch(b)) : !mayBook('add')) return say("You don't have access to do that.",true);
+  bkEd=b; bkTouched={}; $('sbTitle').textContent=b?'Edit booking':'Add booking'; $('sbErr').textContent=''; $('sbNote').hidden=!!b||!mayBook('past'); $('sbNote').textContent='Someone came without booking? Pick the date and time they came.';
+  $('sbDate').value=b?b.date:bDate; $('sbDate').min=mayBook('past')?'':todayISO(); $('sbTime').value=b?b.time:'19:00'; $('sbGuests').value=b?b.guests:2;
+  const du=Number(b?.duration||bset.duration)||120; $('sbDur').innerHTML=[...new Set([60,90,120,150,180,240,du])].sort((x,y)=>x-y).map(m=>`<option value="${m}">${m<120?m+' min':m/60+' hours'}</option>`).join(''); $('sbDur').value=du;
+  const web=b?.source==='website'; $('sbSrc').innerHTML=web?'<option>Website</option>':Object.entries(CHANNELS).map(([k,v])=>`<option value="${k}">${v}</option>`).join(''); $('sbSrc').disabled=web; if(!web) $('sbSrc').value=b?.channel||(b?'phone':'walkin');
+  $('sbName').value=b?.name||''; $('sbPhone').value=b?.phone||''; $('sbEmail').value=b?.email||''; $('sbNotes').value=b?.notes||''; $('sbWhy').value=b?.cancelReason||'customer';
+  $('sbStatus').innerHTML=''; bkStatuses(); bkTables(b?.tableId); $('sfBk').hidden=false; }
+['sbDate','sbTime','sbDur'].forEach(id=>$(id).addEventListener('change',()=>{ const d=$('sbDate').value; if(d&&d<bkFrom&&mayBook('past')) watchBookings(shiftDay(d,-30)); bkStatuses(); bkTables(bkEd||bkTouched.table?$('sbTable').value:null); }));
+$('sbGuests').addEventListener('change',()=>bkTables(bkEd||bkTouched.table?$('sbTable').value:null)); $('sbTable').addEventListener('change',()=>{ bkTouched.table=true; });
+$('sbStatus').addEventListener('change',()=>{ bkTouched.status=true; $('sbWhyBox').hidden=$('sbStatus').value!=='cancelled'; });
+document.querySelectorAll('[data-sbx]').forEach(x=>x.onclick=()=>{ $('sfBk').hidden=true; });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ $('sfBk').hidden=true; $('sfCx').hidden=true; } });
+$('sbForm').onsubmit=async e=>{ e.preventDefault(); const err=t=>{ $('sbErr').textContent=t; }, old=bkEd; err('');
+  const name=$('sbName').value.trim(), date=$('sbDate').value, time=$('sbTime').value, dur=Number($('sbDur').value)||120, tableId=$('sbTable').value, status=$('sbStatus').value, t=todayISO();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return err('Please choose a date.');
+  if(date<t && !mayBook('past')) return err("Your login can't change past dates. Ask the main admin.");
+  if(!name) return err('Please add the guest name (or "Walk-in").');
+  if(!tableId) return err('No free table at that time — choose another time.');
+  if(date>t && ['attended','noshow'].includes(status)) return err("That date hasn't happened yet — choose Pending or Confirmed.");
+  const tb=joinOf(seatedAt(tableId)), newKeys=offBook(status)?[]:lockKeysFor(date,time,dur,tableId), oldKeys=old?heldKeys(old):[], late=isOver(date,time,dur);
+  const known=seatedAt(tableId).every(id=>bset.tables.some(x=>x.id===id));
+  const data={name,phone:$('sbPhone').value.trim(),email:$('sbEmail').value.trim(),guests:Math.max(1,Math.round(Number($('sbGuests').value))||1),date,time,duration:dur,locks:newKeys,tableId,
+    tableName: tableId==='none'?'':tableId==='request'?(old?.tableName||'Large group — to arrange'):(!known&&old?.tableId===tableId?old.tableName||'':tb.name), area:tb.area||'', notes:$('sbNotes').value.trim(),status,seen:true,cancelReason:status==='cancelled'?$('sbWhy').value:'',cancelNote:status==='cancelled'?(old?.cancelNote||''):''};
+  if(!old||old.source!=='website') data.channel=$('sbSrc').value;
+  const w=writeBatch(db), ref=old?doc(db,'bookings',old.id):doc(collection(db,'bookings')); let note;
+  if(old){ const show={name:'name',phone:'phone',email:'email',guests:'guests',date:'date',time:'time',duration:'length',tableName:'table',status:'status',cancelReason:'reason',notes:'notes',channel:'how booked'}, f=(k,v)=> v==null||v===''?'empty':String(k==='date'?fmtD(v):k==='status'?ST[v]||v:k==='cancelReason'?REASONS[v]||v:k==='channel'?CHANNELS[v]||v:v).slice(0,40);
+    note=`Edited ${lineOf(old)}: `+(Object.keys(show).filter(k=>k in data&&String(old[k]??'')!==String(data[k]??'')).map(k=>`${show[k]} ${f(k,old[k])} → ${f(k,data[k])}`).join('; ')||'no visible change'); w.update(ref,{...data,...stamp()}); }
+  else{ note=`${late?'Added after the visit':'New booking'}: ${lineOf(data)} · ${CHANNELS[data.channel]} · ${ST[status]}`; w.set(ref,{...data,extras:[],extrasTotal:0,source:'admin',addedLate:late,addedBy:byMe().slice(0,150),createdAt:serverTimestamp()}); }
+  oldKeys.filter(k=>!newKeys.includes(k)).forEach(k=>freeLock(w,k)); newKeys.filter(k=>!oldKeys.includes(k)).forEach(k=>putLock(w,k,ref.id));
+  $('sbSave').disabled=true;
+  try{ await w.commit(); logAct('Bookings',note); $('sfBk').hidden=true; say(old?'Booking updated.':'Booking saved.'); goDay(date); }
+  catch(x){ console.error(x); err(x.code==='permission-denied' ? bkDenied : 'Something went wrong — please try again.'); } finally{ $('sbSave').disabled=false; } };
 
 /* ---- offers ---- */
 function rOffers(body){
