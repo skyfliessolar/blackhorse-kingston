@@ -1461,8 +1461,11 @@ function dayWindow(date){
   if(h.closed || !h.open || !h.close) return null;
   let o=toMin(h.open), c=toMin(h.close); if(c<=o) c+=1440; return {o,c};
 }
+/* days the pub has closed online booking for (kitchen problem, pub closed, private event) */
+const closureOn = date => (Array.isArray(settings.closures)?settings.closures:[]).find(c=>c && date>=c.from && date<=c.to);
+const closedText = date => { const c=closureOn(date); return c && c.text ? esc(c.text) : "Sorry, we're closed that day — please choose another date."; };
 function timesFor(date){
-  const w=dayWindow(date); if(!w) return null;
+  const w=dayWindow(date); if(!w || closureOn(date)) return null;
   const last=w.c-(Number(settings.lastBefore)||60); let start=w.o;
   if(date===todayISO()){ const n=new Date(); start=Math.max(start, Math.ceil((n.getHours()*60+n.getMinutes()+30)/15)*15); }
   const out=[]; for(let m=start; m<=last && m<1440; m+=15) out.push(fromMin(m)); return out;
@@ -1515,7 +1518,7 @@ async function loadSettings(){
   $('extrasOpts').innerHTML = settings.extras.map(x=>`<label class="extra-opt"><input type="checkbox" value="${esc(x.id)}">
     <span><b>${esc(x.name)}</b>${x.desc?`<small>${esc(x.desc)}</small>`:''}</span><span class="price">+ ${money(x.price)}</span></label>`).join('');
   $('guests').max = MAX_GROUP;
-  updateExtras(); refreshTimes();
+  updateExtras(); if(window.bhRenderDayMats) window.bhRenderDayMats(); refreshTimes();
 }
 function chosenExtras(){ return [...$('extrasOpts').querySelectorAll('input:checked')].map(i=>settings.extras.find(x=>x.id===i.value)).filter(Boolean); }
 function updateExtras(){ const t=chosenExtras().reduce((s,x)=>s+Number(x.price||0),0); $('extrasTotal').textContent = t ? `Extras: ${money(t)} — payable at the venue` : ''; }
@@ -1528,7 +1531,7 @@ async function refreshTimes(){
   if(!date){ sel.innerHTML='<option value="">Choose a date first</option>'; av.innerHTML=''; return; }
   if(!validDate(date)){ sel.innerHTML='<option value="">—</option>'; av.innerHTML='<span class="no">Please choose a date from today onwards (up to a year ahead).</span>'; return; }
   const list=timesFor(date);
-  if(list===null){ sel.innerHTML='<option value="">Closed</option>'; av.innerHTML="<span class=\"no\">Sorry, we're closed that day.</span>"; return; }
+  if(list===null){ sel.innerHTML='<option value="">Closed</option>'; av.innerHTML='<span class="no">'+closedText(date)+'</span>'; return; }
   if(!list.length){ sel.innerHTML='<option value="">—</option>'; av.innerHTML='<span class="no">No more booking times today — please choose another date.</span>'; return; }
   const def = list.includes(keep) ? keep : (list.find(t=>t>='19:00') || list[0]);
   sel.innerHTML = list.map(t=>`<option value="${t}" ${t===def?'selected':''}>${pretty(t)}</option>`).join('');
@@ -1621,10 +1624,13 @@ form.addEventListener('submit', async e=>{
   if(!/^\d+$/.test($('guests').value) || !Number.isInteger(guests) || guests<1) return showErr('Please choose how many guests.');
   if(guests>MAX_GROUP) return showErr('For groups this large, please call 020 3518 2275.');
   const slots=timesFor(date);
-  if(slots===null) return showErr("Sorry, we're closed that day — please choose another date.");
+  if(slots===null) return showErr(closedText(date));
   if(!slots.includes(time)) return showErr('Please choose one of the times in the list.');
   $('bookBtn').dataset.busy='1'; $('bookBtn').disabled=true;
   try{
+    // the day may have been closed while this page was open, so check once more
+    try{ const s=await getDoc(doc(db,'site','booking')); if(s.exists()) settings={...DEFAULT_SETTINGS,...s.data()}; }catch(e){ console.warn(e); }
+    if(closureOn(date)){ showErr(closedText(date)); renderDayMats(); refreshTimes(); return; }
     await loadTaken(date, true);
     const big = guests>autoLimit() || !fitsFor(guests).length;
     const table = big ? {id:'request', name:'Large group — to arrange', area:'', tables:[]}

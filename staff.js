@@ -182,8 +182,10 @@ function startData(){
   if(can('hire')) unsubs.push(onSnapshot(collection(db,'hireEnquiries'), s=>{ hires=s.docs.map(d=>({id:d.id,...d.data()})); refresh(); }, e=>console.warn(e)));
   if(can('messages')) unsubs.push(onSnapshot(collection(db,'messages'), s=>{ messages=s.docs.map(d=>({id:d.id,...d.data()})); refresh(); }, e=>console.warn(e)));
 }
-const needsTable = b => b.tableId==='request' && b.status!=='cancelled' && b.status!=='confirmed';
-function badgeCount(){ return bookings.filter(b=>needsTable(b) || (b.seen===false && b.status!=='cancelled')).length + hires.filter(h=>h.status==='new').length + messages.filter(m=>m.seen===false).length; }
+const needsTable = b => b.tableId==='request' && (b.status||'pending')==='pending';
+const ST={pending:'Pending',confirmed:'Confirmed',attended:'Came',noshow:"Didn't come",cancelled:'Cancelled'};
+const offBook = s => s==='cancelled' || s==='noshow';   // these do not hold a table
+function badgeCount(){ return bookings.filter(b=>needsTable(b) || (b.seen===false && !offBook(b.status))).length + hires.filter(h=>h.status==='new').length + messages.filter(m=>m.seen===false).length; }
 function refresh(){ const n=badgeCount(); $('sfBadge').textContent=n; $('sfBadge').hidden=!n; if(!$('sfPanel').hidden) render(); }
 
 /* ---------------- panel ---------------- */
@@ -205,7 +207,7 @@ function rBookings(body){
   const urgent=bookings.filter(needsTable).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
   const day=bookings.filter(b=>b.date===bDate).sort((a,b)=>(a.time||'').localeCompare(b.time||''));
   const row=(b,u)=>`<div class="sf-row ${u?'urgent':''}"><div class="top"><b>${esc(b.time)} · ${esc(b.name)}</b><span>${esc(b.guests)} guests</span>
-      <select class="sf-sel" data-bs="${esc(b.id)}" style="margin-left:auto">${['pending','confirmed','cancelled'].map(s=>`<option value="${s}" ${b.status===s?'selected':''} ${b.status!==s && ((s==='confirmed'&&!mayDo('bookings','confirm'))||(s==='cancelled'&&!mayDo('bookings','cancel')))?'disabled':''}>${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}</select></div>
+      <select class="sf-sel" data-bs="${esc(b.id)}" style="margin-left:auto">${Object.keys(ST).filter(s=>b.status===s || !['attended','noshow'].includes(s) || b.date===todayISO()).map(s=>`<option value="${s}" ${b.status===s?'selected':''} ${b.status!==s && ((['confirmed','attended'].includes(s)&&!mayDo('bookings','confirm'))||(offBook(s)&&!mayDo('bookings','cancel')))?'disabled':''}>${ST[s]}</option>`).join('')}</select></div>
     <div class="sub">${u?'⚠️ Needs a table · '+esc(fmtD(b.date))+' · ':''}${esc(b.tableName||'')} · <a href="tel:${esc(b.phone)}">${esc(b.phone)}</a>${b.notes?' · “'+esc(b.notes)+'”':''}${b.seen===false?' · <b style="color:#F0C36D">NEW</b>':''}</div></div>`;
   body.innerHTML=`
     ${urgent.length?`<h3>⚠️ Need a table (${urgent.length})</h3><p class="sub" style="margin:-6px 0 10px;color:rgba(241,232,214,.7)">Booked at a busy time or a big group — arrange the seating, call the customer, then set to Confirmed.</p>${urgent.map(b=>row(b,true)).join('')}`:''}
@@ -218,10 +220,10 @@ const keysOf=b=> (b.locks&&b.locks.length) ? b.locks : [];
 $('sfBody').addEventListener('change', async e=>{
   const id=e.target.dataset.bs; if(!id) return; const b=bookings.find(x=>x.id===id), s=e.target.value; if(!b) return;
   const w=writeBatch(db); w.update(doc(db,'bookings',b.id),{status:s, seen:true});
-  if(s==='cancelled' && b.status!=='cancelled') keysOf(b).forEach(k=>w.delete(doc(db,'tableLocks',k)));
-  if(b.status==='cancelled' && s!=='cancelled') keysOf(b).forEach(k=>{ const [d,t,tid]=k.split('_'); w.set(doc(db,'tableLocks',k),{date:d,time:t,tableId:tid,bookingId:b.id}); });
-  try{ await w.commit(); say(s==='cancelled'?'Cancelled — the table is free again.':'Updated.'); logAct('Bookings', `${b.name} · ${b.date} ${b.time} · ${b.guests} guests → ${s}`); }
-  catch(err){ fail(err.code==='permission-denied' && s!=='cancelled' ? {code:'x'} : err); if(err.code==='permission-denied'&&s!=='cancelled') say('That table has been booked by someone else since.',true); render(); }
+  if(offBook(s) && !offBook(b.status)) keysOf(b).forEach(k=>w.delete(doc(db,'tableLocks',k)));
+  if(offBook(b.status) && !offBook(s)) keysOf(b).forEach(k=>{ const [d,t,tid]=k.split('_'); w.set(doc(db,'tableLocks',k),{date:d,time:t,tableId:tid,bookingId:b.id}); });
+  try{ await w.commit(); say(offBook(s)?ST[s]+' — the table is free again.':'Updated.'); logAct('Bookings', `${b.name} · ${b.date} ${b.time} · ${b.guests} guests → ${ST[s]||s}`); }
+  catch(err){ fail(err.code==='permission-denied' && !offBook(s) ? {code:'x'} : err); if(err.code==='permission-denied'&&!offBook(s)) say('That table has been booked by someone else since.',true); render(); }
 });
 
 /* ---- offers ---- */
