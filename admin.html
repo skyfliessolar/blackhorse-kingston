@@ -702,7 +702,7 @@ tr.rowlink{cursor:pointer;} tr.rowlink:hover td{background:#FBF6EC;}
           <div class="field"><label>&nbsp;</label><button class="btn" id="addShared" style="width:100%">Create shared login</button></div></div>
         <div class="field"><label>What can employees use?</label><div class="chips" id="sh-perms"></div></div>
         <div class="msg" id="shMsg"></div>
-        <p class="hint">Employees sign in with <b>Staff login</b> at the bottom of the website. Staff tools open right there on the website — they never see this admin portal. Staff tools cover: bookings, offers, menu prices, pub photos, site text, opening hours, discount codes, messages and hire enquiries. In the list below, <b>Bookings — what may they do?</b> decides who can add, edit or cancel bookings, and who can work on past dates. Press <b>Fine-tune…</b> next to a login to choose exactly which text, which days' hours, which menu sections and how many photos a day they can change. To change the shared password later, use "Change password" next to it in the list below.</p>
+        <p class="hint">Employees sign in with <b>Staff login</b> at the bottom of the website. Staff tools open right there on the website — they never see this admin portal. Staff tools cover: bookings, offers, menu prices, pub photos, site text, opening hours, discount codes, messages and hire enquiries. In the list below, <b>Bookings — what may they do?</b> (Edit off means they only see the details) decides who can add, edit or cancel bookings, and who can work on past dates. Press <b>Fine-tune…</b> next to a login to choose exactly which text, which days' hours, which menu sections and how many photos a day they can change. To change the shared password later, use "Change password" next to it in the list below.</p>
       </div>
       <div class="card">
         <h3>Add a personal staff login (optional)</h3>
@@ -1012,7 +1012,7 @@ function blocksFor(date,time,dur){ const w=dayWindow(date)||{c:1440}; const t=to
 const ST={pending:'Pending',confirmed:'Confirmed',attended:'Came',noshow:"Didn't come",cancelled:'Cancelled'};
 const offBook=s=> s==='cancelled'||s==='noshow';
 const REASONS={customer:'Customer cancelled',kitchen:'Kitchen problem',pub:'Pub closed',event:'Private event',duplicate:'Booked twice',other:'Other'};
-const CHANNELS={walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
+const CHANNELS={website:'Website (entered by us)',walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
 const srcName=b=> b.demo ? 'Demo' : b.source==='website' ? 'Website' : (CHANNELS[b.channel]||'Phone / walk-in');
 /* A visit that has finished no longer needs its table held, so it can be recorded or corrected freely. */
 function isOver(date,time,dur){ const t=today(); if(date!==t) return date<t; const n=new Date(); return toMin(time||'00:00')+(Number(dur)||120) <= n.getHours()*60+n.getMinutes(); }
@@ -1674,7 +1674,7 @@ const permBoxes=(cur,attr)=>PERMS.map(([k,n])=>`<label><input type="checkbox" ${
 $('st-perms').innerHTML=permBoxes(LEGACY,'data-np'); $('st-perms').classList.add('perm-chips');
 function renderStaff(){
   $('stBody').innerHTML=`<tr><td><b>${esc(auth.currentUser?.email||'')}</b><br><span class="hint">You · main admin (only you can see this)</span></td><td>Everything</td><td></td></tr>`+staff.map(s=>{ const p=s.perms||LEGACY;
-    return `<tr data-sid="${esc(s.id)}"><td><b>${esc(s.name||'')}</b><br><span class="hint">${s.shared?'Username: <b>'+esc(s.id.split('@')[0])+'</b> · everyone uses this':esc(s.id)}</span></td><td class="chips perm-chips">${permBoxes(p,'data-sp')}${p.bookings?`<div class="bk-may"><b>Bookings — what may they do?</b>${Object.entries(BOOK_ACTS).map(([k,n])=>`<label><input type="checkbox" data-sb="${k}" ${bookActs(s)[k]?'checked':''}> ${esc(n)}</label>`).join('')}</div>`:''}<div class="sc-sum">${esc(scopeSummary(s))}</div></td>
+    return `<tr data-sid="${esc(s.id)}"><td><b>${esc(s.name||'')}</b><br><span class="hint">${s.shared?'Username: <b>'+esc(s.id.split('@')[0])+'</b> · everyone uses this':esc(s.id)}</span></td><td class="chips perm-chips">${permBoxes(p,'data-sp')}${p.bookings?`<div class="bk-may"><b>Bookings — what may they do?</b>${Object.entries(BOOK_ACTS).map(([k,n])=>`<label><input type="checkbox" data-sb="${k}" ${['cancel','confirm'].includes(k)&&!bookActs(s).edit?'disabled title="Switch Edit on first"':''} ${bookActs(s)[k]?'checked':''}> ${esc(n)}</label>`).join('')}</div>`:''}<div class="sc-sum">${esc(scopeSummary(s))}</div></td>
       <td><button class="btn small" data-sscope="${esc(s.id)}" style="margin-bottom:6px">Fine-tune…</button><br>${s.shared?`<button class="btn small ghost" data-spw="${esc(s.id)}" style="margin-bottom:6px">Change password</button><br>`:''}<button class="btn small danger" data-sdel="${esc(s.id)}">Remove</button></td></tr>`; }).join('');
 }
 
@@ -1708,7 +1708,7 @@ async function changeSharedPassword(em){
 const CF_NAMES={tagline:'Hero tagline',welcome:'Welcome paragraph',food:'Drunken Wok paragraph',drinks:'Drinks paragraph',terrace:'Terrace paragraph',capacity:'Guest capacity',hire:'Private hire paragraph',cin1t:'Story 1 headline',cin1d:'Story 1 words',cin2t:'Story 2 headline (Drunken Wok)',cin2d:'Story 2 words',cin3t:'Story 3 headline (Match night)',cin3d:'Story 3 words',cin4t:'Story 4 headline (Your table)',cin4d:'Story 4 words'};
 const SC_DAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 const OFFER_ACTS={add:'Add new offers',edit:'Edit wording',toggle:'Switch offers on/off',del:'Delete offers'};
-const BOOK_ACTS={add:'Add bookings',edit:'Edit bookings',cancel:'Cancel bookings',confirm:'Confirm / mark came',past:'Past dates too'};
+const BOOK_ACTS={add:'Add bookings',edit:'Edit bookings (off = details only)',cancel:'Cancel bookings',confirm:'Confirm / mark came',past:'Past dates too'};
 /* confirm and cancel are on unless switched off; the stronger ones are off until the main admin switches them on */
 const bookActs=s=>{ const b=(s.scope||{}).bookings||{}; return {add:b.add===true,edit:b.edit===true,cancel:b.cancel!==false,confirm:b.confirm!==false,past:b.past===true}; };
 function scopeSummary(s){
@@ -1718,7 +1718,7 @@ function scopeSummary(s){
   if(p.menu) out.push('Menu: '+(sc.menu? (sc.menu.length? sc.menu.length+' section'+(sc.menu.length>1?'s':'') : 'none') : 'all sections'));
   if(p.pubphotos) out.push('Photos: '+(sc.photos? 'up to '+sc.photos+'/day' : 'no limit')+(sc.photoDel===false?', can’t remove':''));
   if(p.offers && sc.offers) out.push('Offers: '+(Object.keys(OFFER_ACTS).filter(k=>sc.offers[k]!==false).map(k=>OFFER_ACTS[k].split(' ')[0].toLowerCase()).join('/')||'view only'));
-  if(p.bookings){ const a=bookActs(s); out.push('Bookings: '+(Object.keys(a).filter(k=>a[k]).map(k=>k==='past'?'past dates':k).join(', ')||'view only')); }
+  if(p.bookings){ const a=bookActs(s); out.push('Bookings: '+(Object.keys(a).filter(k=>a[k]&&(a.edit||!['cancel','confirm'].includes(k))).map(k=>k==='past'?'past dates':k).join(', ')||'view only')); }
   return out.join(' · ');
 }
 let scId=null, scMenu=null;
@@ -1741,7 +1741,7 @@ async function openScope(id){
       <label><input type="checkbox" id="scPhotoDel" ${sc.photoDel===false?'':'checked'}> Can remove photos</label></div>
       <p class="hint" style="margin:6px 0 0">With the shared login, the daily limit is shared by everyone using it.</p></div>
     <div class="sc-grp ${p.offers?'':'off'}">${head('offers','Offers & discounts')}<div class="chips">${Object.entries(OFFER_ACTS).map(([k,n])=>box('offers',k,n,!sc.offers||sc.offers[k]!==false)).join('')}</div></div>
-    <div class="sc-grp ${p.bookings?'':'off'}">${head('bookings','Bookings','“Past dates too” lets them fill in, edit or cancel earlier bookings, using whichever of the other boxes are ticked.')}<div class="chips">${Object.entries(BOOK_ACTS).map(([k,n])=>box('bookings',k,n,bookActs(s)[k])).join('')}</div></div>`;
+    <div class="sc-grp ${p.bookings?'':'off'}">${head('bookings','Bookings','“Past dates too” lets them fill in, edit or cancel earlier bookings, using whichever of the other boxes are ticked. With Edit off they only see the booking details: no changing, confirming or cancelling.')}<div class="chips">${Object.entries(BOOK_ACTS).map(([k,n])=>box('bookings',k,n,bookActs(s)[k])).join('')}</div></div>`;
   $('scMsg').textContent=''; $('scModal').hidden=false;
 }
 $('scClose').onclick=()=>{ $('scModal').hidden=true; };

@@ -221,12 +221,13 @@ const heldKeys=b=> offBook(b.status) || !Array.isArray(b.locks) ? [] : b.locks; 
 const putLock=(w,k,id)=>{ const [d,t,tid]=k.split('_'); w.set(doc(db,'tableLocks',k),{date:d,time:t,tableId:tid,bookingId:id}); };
 const freeLock=(w,k)=>w.delete(doc(db,'tableLocks',k));
 const REASONS={customer:'Customer cancelled',kitchen:'Kitchen problem',pub:'Pub closed',event:'Private event',duplicate:'Booked twice',other:'Other'};
-const CHANNELS={walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
+const CHANNELS={website:'Website (entered by us)',walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
 const byMe=()=> isOwner ? 'Main admin' : (isShared&&staffName ? `${staffName} (shared login)` : (me?.email||'').toLowerCase());
 const stamp=()=>({updatedAt:serverTimestamp(), updatedBy:byMe().slice(0,150)});
 const lineOf=b=>`${String(b.name||'booking').slice(0,40)} · ${fmtD(b.date)} ${b.time||''} · ${b.guests||'?'} guests`;
 const srcName=b=> b.source==='website' ? 'Website' : (CHANNELS[b.channel]||'Phone / walk-in');
-const mayTouch=b=> (b.date||'')>=todayISO() || mayBook('past');
+/* Edit switched off = the login only reads bookings */
+const mayTouch=b=> mayBook('edit') && ((b.date||'')>=todayISO() || mayBook('past'));
 const mayStatus=s=> s==='pending' || (offBook(s) ? mayBook('cancel') : mayBook('confirm'));
 const shiftDay=(iso,n)=>{ const d=new Date(iso+'T12:00'); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); };
 function goDay(d){ const t=todayISO(); if(!/^\d{4}-\d{2}-\d{2}$/.test(d||'')) d=t; if(d<t && !mayBook('past')) d=t; bDate=d; if(d<bkFrom) watchBookings(shiftDay(d,-30)); render(); }
@@ -257,6 +258,7 @@ document.body.insertAdjacentHTML('beforeend', `
   <div class="sf-err" id="scxErr" role="alert"></div>
   <div style="display:flex;gap:10px"><button class="sf-btn" id="scxGo" style="flex:1">Cancel booking</button><button type="button" class="sf-btn ghost" id="scxNo">Keep it</button></div></form></div>
 <style>.sb-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;} .sb-grid label{min-width:0;} .sf-card select.sf-in{background:#0C0B09;} .sf-card input[type=date]{color-scheme:dark;} .sf-acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;} .sf-acts .sf-btn{min-height:42px;}
+.sf-st{margin-left:auto;font-size:13px;border:1px solid var(--line-dark);border-radius:999px;padding:4px 12px;color:var(--gold-light);} .sf-st[data-s=cancelled],.sf-st[data-s=noshow]{color:#F0A496;}
 .sf-day{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;} .sf-day input{flex:1;min-width:140px;color-scheme:dark;} .sf-day .sf-btn{min-width:44px;min-height:42px;}</style>`);
 
 function rBookings(body){
@@ -266,11 +268,11 @@ function rBookings(body){
   const live=day.filter(b=>!offBook(b.status)), shut=(bset.closures||[]).find(c=>bDate>=c.from&&bDate<=c.to);
   const row=(b,u)=>{ const over=isOver(b.date,b.time,b.duration), off=offBook(b.status), id=esc(b.id), why=b.status==='cancelled'?[REASONS[b.cancelReason],b.cancelNote].filter(Boolean).join(' — '):'';
     return `<div class="sf-row ${u?'urgent':''}" ${off?'style="opacity:.7"':''}><div class="top"><b>${esc(b.time)} · ${esc(b.name)}</b><span>${esc(b.guests)} guests</span>
-      <select class="sf-sel" data-bs="${id}" aria-label="Status for ${esc(b.name)}" style="margin-left:auto">${Object.keys(ST).filter(s=>b.status===s || !['attended','noshow'].includes(s) || b.date<=t).map(s=>`<option value="${s}" ${b.status===s?'selected':''} ${b.status!==s && !mayStatus(s)?'disabled':''}>${ST[s]}</option>`).join('')}</select></div>
-    <div class="sub">${u?'⚠️ Needs a table · '+esc(fmtD(b.date))+' · ':''}${[esc(b.tableName||''), b.phone?`<a href="tel:${esc(b.phone)}">${esc(b.phone)}</a>`:'', esc(srcName(b))+(b.addedLate?' · added later':''), b.notes?'“'+esc(b.notes)+'”':'', esc(why)].filter(Boolean).join(' · ')}${b.seen===false?' · <b style="color:#F0C36D">NEW</b>':''}</div>
-    <div class="sf-acts">${over&&!off&&b.status!=='attended'&&mayBook('confirm')?`<button class="sf-btn" data-ba="attended" data-id="${id}">Came</button>`:''}${over&&!off&&b.status!=='attended'&&mayBook('cancel')?`<button class="sf-btn ghost" data-ba="noshow" data-id="${id}">Didn't come</button>`:''}${mayBook('edit')?`<button class="sf-btn ghost" data-ba="edit" data-id="${id}">Edit</button>`:''}${!off&&mayBook('cancel')?`<button class="sf-btn danger" data-ba="cancel" data-id="${id}">Cancel</button>`:''}</div></div>`; };
+      ${!mayTouch(b)?`<span class="sf-st" data-s="${esc(b.status)}">${esc(ST[b.status]||b.status)}</span>`:`<select class="sf-sel" data-bs="${id}" aria-label="Status for ${esc(b.name)}" style="margin-left:auto">${Object.keys(ST).filter(s=>b.status===s || !['attended','noshow'].includes(s) || b.date<=t).map(s=>`<option value="${s}" ${b.status===s?'selected':''} ${b.status!==s && !mayStatus(s)?'disabled':''}>${ST[s]}</option>`).join('')}</select>`}</div>
+    <div class="sub">${u?'⚠️ Needs a table · '+esc(fmtD(b.date))+' · ':''}${[esc(b.tableName||''), b.phone?`<a href="tel:${esc(b.phone)}">${esc(b.phone)}</a>`:'', b.email?`<a href="mailto:${esc(b.email)}">${esc(b.email)}</a>`:'', (b.extras||[]).map(x=>esc(x.name||x)).join(', '), esc(srcName(b))+(b.addedLate?' · added later':''), b.notes?'“'+esc(b.notes)+'”':'', esc(why)].filter(Boolean).join(' · ')}${b.seen===false?' · <b style="color:#F0C36D">NEW</b>':''}</div>
+    ${!mayTouch(b)?'':`<div class="sf-acts">${over&&!off&&b.status!=='attended'&&mayBook('confirm')?`<button class="sf-btn" data-ba="attended" data-id="${id}">Came</button>`:''}${over&&!off&&b.status!=='attended'&&mayBook('cancel')?`<button class="sf-btn ghost" data-ba="noshow" data-id="${id}">Didn't come</button>`:''}${mayBook('edit')?`<button class="sf-btn ghost" data-ba="edit" data-id="${id}">Edit</button>`:''}${!off&&mayBook('cancel')?`<button class="sf-btn danger" data-ba="cancel" data-id="${id}">Cancel</button>`:''}</div>`}</div>`; };
   body.innerHTML=`
-    ${urgent.length?`<h3>⚠️ Need a table (${urgent.length})</h3><p class="sub" style="margin:-6px 0 10px;color:rgba(241,232,214,.7)">Booked at a busy time or a big group — arrange the seating, call the customer, then set to Confirmed.</p>${urgent.map(b=>row(b,true)).join('')}`:''}
+    ${urgent.length?`<h3>⚠️ Need a table (${urgent.length})</h3><p class="sub" style="margin:-6px 0 10px;color:rgba(241,232,214,.7)">${mayBook('edit')?'Booked at a busy time or a big group — arrange the seating, call the customer, then set to Confirmed.':'The manager is arranging these tables.'}</p>${urgent.map(b=>row(b,true)).join('')}`:''}
     <div class="sf-tools"><h3 style="margin:0;flex:1">Bookings</h3>${mayBook('add')?'<button class="sf-btn" id="sfAddBk">+ Add booking</button>':''}</div>
     <div class="sf-day"><button class="sf-btn ghost" id="sfPrev" aria-label="Day before" ${bDate<=t&&!past?'disabled':''}>◀</button><input type="date" class="sf-sel" id="sfDate" aria-label="Date" value="${bDate}" ${past?'':`min="${t}"`}><button class="sf-btn ghost" id="sfNext" aria-label="Day after">▶</button><button class="sf-btn ghost" id="sfToday">Today</button></div>
     ${shut?`<p class="sf-note" style="color:#F0A496">Online booking is stopped for this day: ${esc(REASONS[shut.reason]||'Closed')}.</p>`:''}
