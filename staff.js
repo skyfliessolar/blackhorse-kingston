@@ -221,7 +221,7 @@ const heldKeys=b=> offBook(b.status) || !Array.isArray(b.locks) ? [] : b.locks; 
 const putLock=(w,k,id)=>{ const [d,t,tid]=k.split('_'); w.set(doc(db,'tableLocks',k),{date:d,time:t,tableId:tid,bookingId:id}); };
 const freeLock=(w,k)=>w.delete(doc(db,'tableLocks',k));
 const REASONS={customer:'Customer cancelled',kitchen:'Kitchen problem',pub:'Pub closed',event:'Private event',duplicate:'Booked twice',other:'Other'};
-const CHANNELS={walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
+const CHANNELS={website:'Website (entered by us)',walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
 const byMe=()=> isOwner ? 'Main admin' : (isShared&&staffName ? `${staffName} (shared login)` : (me?.email||'').toLowerCase());
 const stamp=()=>({updatedAt:serverTimestamp(), updatedBy:byMe().slice(0,150)});
 const lineOf=b=>`${String(b.name||'booking').slice(0,40)} · ${fmtD(b.date)} ${b.time||''} · ${b.guests||'?'} guests`;

@@ -1012,7 +1012,7 @@ function blocksFor(date,time,dur){ const w=dayWindow(date)||{c:1440}; const t=to
 const ST={pending:'Pending',confirmed:'Confirmed',attended:'Came',noshow:"Didn't come",cancelled:'Cancelled'};
 const offBook=s=> s==='cancelled'||s==='noshow';
 const REASONS={customer:'Customer cancelled',kitchen:'Kitchen problem',pub:'Pub closed',event:'Private event',duplicate:'Booked twice',other:'Other'};
-const CHANNELS={walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
+const CHANNELS={website:'Website (entered by us)',walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
 const srcName=b=> b.demo ? 'Demo' : b.source==='website' ? 'Website' : (CHANNELS[b.channel]||'Phone / walk-in');
 /* A visit that has finished no longer needs its table held, so it can be recorded or corrected freely. */
 function isOver(date,time,dur){ const t=today(); if(date!==t) return date<t; const n=new Date(); return toMin(time||'00:00')+(Number(dur)||120) <= n.getHours()*60+n.getMinutes(); }
