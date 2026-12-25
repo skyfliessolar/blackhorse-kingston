@@ -221,7 +221,9 @@ const heldKeys=b=> offBook(b.status) || !Array.isArray(b.locks) ? [] : b.locks; 
 const putLock=(w,k,id)=>{ const [d,t,tid]=k.split('_'); w.set(doc(db,'tableLocks',k),{date:d,time:t,tableId:tid,bookingId:id}); };
 const freeLock=(w,k)=>w.delete(doc(db,'tableLocks',k));
 const REASONS={customer:'Customer cancelled',kitchen:'Kitchen problem',pub:'Pub closed',event:'Private event',duplicate:'Booked twice',other:'Other'};
-const CHANNELS={website:'Website (entered by us)',walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
+const CHANNELS={website:'Website',walkin:'Walk-in',phone:'Phone',person:'In person',message:'Email / message'};
+/* the activity log and the audit download still say when a website booking was typed in by us */
+const logSrc=c=> c==='website' ? 'Website (entered by us)' : (CHANNELS[c]||'Phone / walk-in');
 const byMe=()=> isOwner ? 'Main admin' : (isShared&&staffName ? `${staffName} (shared login)` : (me?.email||'').toLowerCase());
 const stamp=()=>({updatedAt:serverTimestamp(), updatedBy:byMe().slice(0,150)});
 const lineOf=b=>`${String(b.name||'booking').slice(0,40)} · ${fmtD(b.date)} ${b.time||''} · ${b.guests||'?'} guests`;
@@ -267,7 +269,7 @@ function rBookings(body){
   const row=(b,u)=>{ const over=isOver(b.date,b.time,b.duration), off=offBook(b.status), id=esc(b.id), why=b.status==='cancelled'?[REASONS[b.cancelReason],b.cancelNote].filter(Boolean).join(' — '):'';
     return `<div class="sf-row ${u?'urgent':''}" ${off?'style="opacity:.7"':''}><div class="top"><b>${esc(b.time)} · ${esc(b.name)}</b><span>${esc(b.guests)} guests</span>
       <select class="sf-sel" data-bs="${id}" aria-label="Status for ${esc(b.name)}" style="margin-left:auto">${Object.keys(ST).filter(s=>b.status===s || !['attended','noshow'].includes(s) || b.date<=t).map(s=>`<option value="${s}" ${b.status===s?'selected':''} ${b.status!==s && !mayStatus(s)?'disabled':''}>${ST[s]}</option>`).join('')}</select></div>
-    <div class="sub">${u?'⚠️ Needs a table · '+esc(fmtD(b.date))+' · ':''}${[esc(b.tableName||''), b.phone?`<a href="tel:${esc(b.phone)}">${esc(b.phone)}</a>`:'', esc(srcName(b))+(b.addedLate?' · added later':''), b.notes?'“'+esc(b.notes)+'”':'', esc(why)].filter(Boolean).join(' · ')}${b.seen===false?' · <b style="color:#F0C36D">NEW</b>':''}</div>
+    <div class="sub">${u?'⚠️ Needs a table · '+esc(fmtD(b.date))+' · ':''}${[esc(b.tableName||''), b.phone?`<a href="tel:${esc(b.phone)}">${esc(b.phone)}</a>`:'', esc(srcName(b)), b.notes?'“'+esc(b.notes)+'”':'', esc(why)].filter(Boolean).join(' · ')}${b.seen===false?' · <b style="color:#F0C36D">NEW</b>':''}</div>
     <div class="sf-acts">${over&&!off&&b.status!=='attended'&&mayBook('confirm')?`<button class="sf-btn" data-ba="attended" data-id="${id}">Came</button>`:''}${over&&!off&&b.status!=='attended'&&mayBook('cancel')?`<button class="sf-btn ghost" data-ba="noshow" data-id="${id}">Didn't come</button>`:''}${mayBook('edit')?`<button class="sf-btn ghost" data-ba="edit" data-id="${id}">Edit</button>`:''}${!off&&mayBook('cancel')?`<button class="sf-btn danger" data-ba="cancel" data-id="${id}">Cancel</button>`:''}</div></div>`; };
   body.innerHTML=`
     ${urgent.length?`<h3>⚠️ Need a table (${urgent.length})</h3><p class="sub" style="margin:-6px 0 10px;color:rgba(241,232,214,.7)">Booked at a busy time or a big group — arrange the seating, call the customer, then set to Confirmed.</p>${urgent.map(b=>row(b,true)).join('')}`:''}
@@ -350,9 +352,9 @@ $('sbForm').onsubmit=async e=>{ e.preventDefault(); const err=t=>{ $('sbErr').te
     tableName: tableId==='none'?'':tableId==='request'?(old?.tableName||'Large group — to arrange'):(!known&&old?.tableId===tableId?old.tableName||'':tb.name), area:tb.area||'', notes:$('sbNotes').value.trim(),status,seen:true,cancelReason:status==='cancelled'?$('sbWhy').value:'',cancelNote:status==='cancelled'?(old?.cancelNote||''):''};
   if(!old||old.source!=='website') data.channel=$('sbSrc').value;
   const w=writeBatch(db), ref=old?doc(db,'bookings',old.id):doc(collection(db,'bookings')); let note;
-  if(old){ const show={name:'name',phone:'phone',email:'email',guests:'guests',date:'date',time:'time',duration:'length',tableName:'table',status:'status',cancelReason:'reason',notes:'notes',channel:'how booked'}, f=(k,v)=> v==null||v===''?'empty':String(k==='date'?fmtD(v):k==='status'?ST[v]||v:k==='cancelReason'?REASONS[v]||v:k==='channel'?CHANNELS[v]||v:v).slice(0,40);
+  if(old){ const show={name:'name',phone:'phone',email:'email',guests:'guests',date:'date',time:'time',duration:'length',tableName:'table',status:'status',cancelReason:'reason',notes:'notes',channel:'how booked'}, f=(k,v)=> v==null||v===''?'empty':String(k==='date'?fmtD(v):k==='status'?ST[v]||v:k==='cancelReason'?REASONS[v]||v:k==='channel'?logSrc(v):v).slice(0,40);
     note=`Edited ${lineOf(old)}: `+(Object.keys(show).filter(k=>k in data&&String(old[k]??'')!==String(data[k]??'')).map(k=>`${show[k]} ${f(k,old[k])} → ${f(k,data[k])}`).join('; ')||'no visible change'); w.update(ref,{...data,...stamp()}); }
-  else{ note=`${late?'Added after the visit':'New booking'}: ${lineOf(data)} · ${CHANNELS[data.channel]} · ${ST[status]}`; w.set(ref,{...data,extras:[],extrasTotal:0,source:'admin',addedLate:late,addedBy:byMe().slice(0,150),createdAt:serverTimestamp()}); }
+  else{ note=`${late?'Added after the visit':'New booking'}: ${lineOf(data)} · ${logSrc(data.channel)} · ${ST[status]}`; w.set(ref,{...data,extras:[],extrasTotal:0,source:'admin',addedLate:late,addedBy:byMe().slice(0,150),createdAt:serverTimestamp()}); }
   oldKeys.filter(k=>!newKeys.includes(k)).forEach(k=>freeLock(w,k)); newKeys.filter(k=>!oldKeys.includes(k)).forEach(k=>putLock(w,k,ref.id));
   $('sbSave').disabled=true;
   try{ await w.commit(); logAct('Bookings',note); $('sfBk').hidden=true; say(old?'Booking updated.':'Booking saved.'); goDay(date); }
